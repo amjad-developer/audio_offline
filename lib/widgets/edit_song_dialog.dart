@@ -17,8 +17,16 @@ class _EditSongDialogState extends State<EditSongDialog> {
   late List<String> _selectedGenres;
 
   final List<String> _availableGenres = [
-    'Pop', 'Rock', 'Hip Hop', 'Electronic', 'Jazz',
-    'Classical', 'Ambient', 'Indie', 'R&B', 'Country'
+    'Pop',
+    'Rock',
+    'Hip Hop',
+    'Electronic',
+    'Jazz',
+    'Classical',
+    'Ambient',
+    'Indie',
+    'R&B',
+    'Country',
   ];
 
   @override
@@ -40,7 +48,9 @@ class _EditSongDialogState extends State<EditSongDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: Container(
         width: size.width * 0.9, // Responsive width
-        constraints: const BoxConstraints(maxWidth: 500), // Max width for large screens
+        constraints: const BoxConstraints(
+          maxWidth: 500,
+        ), // Max width for large screens
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           color: theme.dialogBackgroundColor,
@@ -82,12 +92,14 @@ class _EditSongDialogState extends State<EditSongDialog> {
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   isDense: true,
                 ),
               ),
               const SizedBox(height: 12), // Reduced from 16
-
               // Artist Field
               TextField(
                 controller: _artistController,
@@ -97,12 +109,14 @@ class _EditSongDialogState extends State<EditSongDialog> {
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   isDense: true,
                 ),
               ),
               const SizedBox(height: 12), // Reduced from 16
-
               // Album Field
               TextField(
                 controller: _albumController,
@@ -112,12 +126,14 @@ class _EditSongDialogState extends State<EditSongDialog> {
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   isDense: true,
                 ),
               ),
               const SizedBox(height: 16), // Reduced from 20
-
               // Genres
               Text(
                 'Genres',
@@ -161,14 +177,16 @@ class _EditSongDialogState extends State<EditSongDialog> {
                           fontSize: 12,
                         ),
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
                       );
                     }).toList(),
                   ),
                 ),
               ),
               const SizedBox(height: 20), // Reduced from 24
-
               // Action Buttons
               Row(
                 children: [
@@ -176,7 +194,9 @@ class _EditSongDialogState extends State<EditSongDialog> {
                     child: OutlinedButton(
                       onPressed: () => Navigator.pop(context),
                       style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 10), // Reduced from 12
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 10,
+                        ), // Reduced from 12
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -198,11 +218,14 @@ class _EditSongDialogState extends State<EditSongDialog> {
                           duration: widget.song.duration,
                           genres: _selectedGenres,
                           isLocal: widget.song.isLocal,
+                          isDownloaded: widget.song.isDownloaded,
                         );
                         Navigator.pop(context, updatedSong);
                       },
                       style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 10), // Reduced from 12
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 10,
+                        ), // Reduced from 12
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),

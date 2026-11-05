@@ -1,32 +1,41 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:audioplayers/audioplayers.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as path;
+import 'package:just_audio/just_audio.dart' as ja;
+
 import '../models/song_model.dart';
 
 class AudioPlayerService extends ChangeNotifier {
-  final AudioPlayer _audioPlayer = AudioPlayer();
+  final ja.AudioPlayer _audioPlayer = ja.AudioPlayer();
   List<SongModel> _playlist = [];
   List<SongModel> _originalPlaylist = [];
   int _currentIndex = 0;
   bool _isPlaying = false;
   bool _isShuffled = false;
+  bool _autoPlayNext = true;
+  String? _playbackError;
+  late final Future<void> _preferencesReady;
   RepeatMode _repeatMode = RepeatMode.off;
   Duration _currentPosition = Duration.zero;
   Duration _totalDuration = Duration.zero;
+  Future<void> _playlistLoad = Future<void>.value();
 
-  // Add debounce timer to prevent too many updates
-  Timer? _debounceTimer;
+  final ValueNotifier<Duration> positionNotifier = ValueNotifier(Duration.zero);
+  StreamSubscription<Duration>? _positionSubscription;
+  StreamSubscription<Duration?>? _durationSubscription;
+  StreamSubscription<ja.PlayerState>? _playerStateSubscription;
+  StreamSubscription<int?>? _indexSubscription;
 
-  StreamSubscription? _positionSubscription;
-  StreamSubscription? _durationSubscription;
-  StreamSubscription? _playerStateSubscription;
-  StreamSubscription? _playerCompleteSubscription;
-
-  // Getters
   List<SongModel> get playlist => _playlist;
-  SongModel? get currentSong => _playlist.isNotEmpty ? _playlist[_currentIndex] : null;
+  SongModel? get currentSong =>
+      _playlist.isNotEmpty && _currentIndex < _playlist.length
+      ? _playlist[_currentIndex]
+      : null;
+  bool get autoPlayNext => _autoPlayNext;
+  String? get playbackError => _playbackError;
   bool get isPlaying => _isPlaying;
   bool get isShuffled => _isShuffled;
   RepeatMode get repeatMode => _repeatMode;
@@ -35,209 +44,181 @@ class AudioPlayerService extends ChangeNotifier {
   int get currentIndex => _currentIndex;
 
   AudioPlayerService() {
-    _initAudioPlayer();
-  }
-
-  void _initAudioPlayer() {
-    _positionSubscription = _audioPlayer.onPositionChanged.listen((position) {
-      _currentPosition = position;
-      // Debounce to avoid too many rebuilds
-      _debounceTimer?.cancel();
-      _debounceTimer = Timer(const Duration(milliseconds: 100), () {
+    _preferencesReady = _loadPreferences();
+    _positionSubscription = _audioPlayer
+        .createPositionStream(
+          minPeriod: const Duration(milliseconds: 16),
+          maxPeriod: const Duration(milliseconds: 33),
+        )
+        .listen((position) {
+          _currentPosition = position;
+          positionNotifier.value = position;
+        });
+    _durationSubscription = _audioPlayer.durationStream.listen((duration) {
+      _totalDuration = duration ?? Duration.zero;
+      notifyListeners();
+    });
+    _playerStateSubscription = _audioPlayer.playerStateStream.listen((state) {
+      final completed = state.processingState == ja.ProcessingState.completed;
+      _isPlaying = state.playing && !completed;
+      // Native playlist playback advances between songs automatically.
+      if (completed && state.playing) unawaited(_audioPlayer.pause());
+      notifyListeners();
+    });
+    _indexSubscription = _audioPlayer.currentIndexStream.listen((index) {
+      if (_autoPlayNext && index != null && index < _playlist.length) {
+        _currentIndex = index;
+        _currentPosition = Duration.zero;
+        positionNotifier.value = Duration.zero;
         notifyListeners();
-      });
-    });
-
-    _durationSubscription = _audioPlayer.onDurationChanged.listen((duration) {
-      _totalDuration = duration;
-      notifyListeners();
-    });
-
-    _playerStateSubscription = _audioPlayer.onPlayerStateChanged.listen((state) {
-      _isPlaying = state == PlayerState.playing;
-      notifyListeners();
-    });
-
-    _playerCompleteSubscription = _audioPlayer.onPlayerComplete.listen((event) {
-      _playNext();
+      }
     });
   }
 
-  // Windows ke liye URL handling
-  String getWindowsAudioUrl(String audioUrl) {
-    try {
-      final file = File(audioUrl);
-      if (!file.existsSync()) {
-        debugPrint('File does not exist: $audioUrl');
-
-        // Try with different path formats
-        final decodedPath = Uri.decodeFull(audioUrl);
-        final decodedFile = File(decodedPath);
-        if (decodedFile.existsSync()) {
-          return decodedFile.path;
-        }
-        return audioUrl;
-      }
-      return file.path;
-    } catch (e) {
-      debugPrint('Error in getWindowsAudioUrl: $e');
-      return audioUrl;
-    }
-  }
-
-  // Android ke liye URL handling
-  String getAndroidAudioUrl(String audioUrl) {
-    try {
-      final file = File(audioUrl);
-
-      // Check if file exists
-      if (file.existsSync()) {
-        return file.path;
-      }
-
-      // Try with different path formats
-      debugPrint('File not found at: $audioUrl');
-
-      // Try to get file from content URI if it's from external storage
-      if (audioUrl.startsWith('file://')) {
-        final path = audioUrl.replaceFirst('file://', '');
-        final altFile = File(path);
-        if (altFile.existsSync()) {
-          return altFile.path;
-        }
-      }
-
-      return audioUrl;
-    } catch (e) {
-      debugPrint('Error in getAndroidAudioUrl: $e');
-      return audioUrl;
-    }
-  }
-
-  Future<void> _loadSong(SongModel song) async {
-    try {
-      await _audioPlayer.stop();
-
-      String audioUrl;
-
-      if (Platform.isWindows) {
-        audioUrl = getWindowsAudioUrl(song.audioUrl);
-        debugPrint('Loading Windows audio from: $audioUrl');
-
-        final file = File(audioUrl);
-        if (!await file.exists()) {
-          debugPrint('File not found at: $audioUrl');
-          return;
-        }
-      } else if (Platform.isAndroid) {
-        audioUrl = getAndroidAudioUrl(song.audioUrl);
-        debugPrint('Loading Android audio from: $audioUrl');
-
-        final file = File(audioUrl);
-        if (!await file.exists()) {
-          debugPrint('File not found at: $audioUrl');
-          return;
-        }
-      } else {
-        audioUrl = song.audioUrl;
-      }
-
-      final source = UrlSource(audioUrl);
-      await _audioPlayer.setSource(source);
-      notifyListeners();
-    } catch (e) {
-      debugPrint('Error loading song: $e');
-    }
-  }
-
-  // Get audio duration method
-  Future<Duration?> getAudioDuration(String path) async {
-    try {
-      final player = AudioPlayer();
-
-      String audioUrl = path;
-      if (Platform.isWindows) {
-        audioUrl = getWindowsAudioUrl(path);
-      } else if (Platform.isAndroid) {
-        audioUrl = getAndroidAudioUrl(path);
-      }
-
-      final source = UrlSource(audioUrl);
-      await player.setSource(source);
-
-      Completer<Duration?> completer = Completer();
-      StreamSubscription? sub;
-
-      sub = player.onDurationChanged.listen((duration) {
-        if (!completer.isCompleted) {
-          completer.complete(duration);
-          sub?.cancel();
-        }
-      });
-
-      // Timeout agar duration nahi milta
-      Future.delayed(const Duration(seconds: 3), () {
-        if (!completer.isCompleted) {
-          completer.complete(null);
-          sub?.cancel();
-        }
-      });
-
-      final duration = await completer.future;
-      await player.dispose();
-
-      return duration;
-    } catch (e) {
-      debugPrint('Error getting audio duration: $e');
-      return null;
-    }
-  }
-
-  void setPlaylist(List<SongModel> songs, {int initialIndex = 0}) {
-    _originalPlaylist = List.from(songs);
-    _playlist = List.from(songs);
-    _currentIndex = initialIndex.clamp(0, _playlist.length - 1);
-
-    if (_playlist.isNotEmpty) {
-      _loadSong(_playlist[_currentIndex]);
-    }
+  Future<void> _loadPreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    _autoPlayNext = prefs.getBool('autoPlayNext') ?? true;
     notifyListeners();
   }
 
+  Future<void> setAutoPlayNext(bool enabled) async {
+    await _preferencesReady;
+    if (_autoPlayNext == enabled) return;
+    await _playlistLoad;
+    final position = _audioPlayer.position;
+    final wasPlaying = _isPlaying;
+    await _audioPlayer.pause();
+    _autoPlayNext = enabled;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('autoPlayNext', enabled);
+    try {
+      _playlistLoad = _loadPlaylist(initialPosition: position);
+      await _playlistLoad;
+      if (wasPlaying) await play();
+    } catch (error) {
+      _reportPlaybackError(error);
+    }
+  }
+
+  void _reportPlaybackError(Object error) {
+    debugPrint('Playback failed: $error');
+    _playbackError = 'Could not play this file. Please import the video again.';
+    _isPlaying = false;
+    notifyListeners();
+  }
+
+  Future<ja.AudioSource> _sourceForSong(SongModel song) async {
+    final parsedUri = Uri.tryParse(song.audioUrl);
+    var uri =
+        parsedUri != null &&
+            (parsedUri.scheme == 'http' || parsedUri.scheme == 'https')
+        ? parsedUri
+        : Uri.file(song.audioUrl);
+    // iOS can move the app's Documents directory when installing an update.
+    if (uri.scheme == 'file' && !await File.fromUri(uri).exists()) {
+      final marker = song.audioUrl.lastIndexOf('/Documents/');
+      if (marker >= 0) {
+        final documents = await getApplicationDocumentsDirectory();
+        final relativePath = song.audioUrl.substring(
+          marker + '/Documents/'.length,
+        );
+        uri = Uri.file('${documents.path}/$relativePath');
+      }
+    }
+    return ja.AudioSource.uri(
+      uri,
+      tag: MediaItem(
+        id: song.id,
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        duration: song.duration > Duration.zero ? song.duration : null,
+        artUri: song.coverUrl == null ? null : Uri.tryParse(song.coverUrl!),
+      ),
+    );
+  }
+
+  Future<Duration?> getAudioDuration(String audioPath) async =>
+      currentSong?.audioUrl == audioPath ? _audioPlayer.duration : null;
+
+  void setPlaylist(List<SongModel> songs, {int initialIndex = 0}) {
+    _playbackError = null;
+    _originalPlaylist = List<SongModel>.from(songs);
+    _playlist = List<SongModel>.from(songs);
+    _currentIndex = songs.isEmpty ? 0 : initialIndex.clamp(0, songs.length - 1);
+    _currentPosition = Duration.zero;
+    positionNotifier.value = Duration.zero;
+    _totalDuration = Duration.zero;
+    _playlistLoad = _loadPlaylist();
+    unawaited(_playlistLoad.catchError(_reportPlaybackError));
+    notifyListeners();
+  }
+
+  Future<void> _loadPlaylist({Duration initialPosition = Duration.zero}) async {
+    await _preferencesReady;
+    if (_playlist.isEmpty) {
+      await _audioPlayer.stop();
+      await _audioPlayer.clearAudioSources();
+      return;
+    }
+    await _audioPlayer.setAudioSources(
+      await Future.wait(
+        (_autoPlayNext ? _playlist : [_playlist[_currentIndex]]).map(
+          _sourceForSong,
+        ),
+      ),
+      initialIndex: _autoPlayNext ? _currentIndex : 0,
+      initialPosition: initialPosition,
+    );
+    await _audioPlayer.setLoopMode(_toLoopMode(_repeatMode));
+  }
+
+  ja.LoopMode _toLoopMode(RepeatMode mode) => switch (mode) {
+    RepeatMode.off => ja.LoopMode.off,
+    RepeatMode.all => ja.LoopMode.all,
+    RepeatMode.one => ja.LoopMode.one,
+  };
+
   Future<void> addToPlaylist(SongModel song) async {
     _originalPlaylist.add(song);
-    if (!_isShuffled) {
-      _playlist.add(song);
-    }
+    if (!_isShuffled) _playlist.add(song);
+    _playlistLoad = _loadPlaylist();
+    await _playlistLoad;
     notifyListeners();
   }
 
   Future<void> removeFromPlaylist(String songId) async {
+    final currentId = currentSong?.id;
     _originalPlaylist.removeWhere((song) => song.id == songId);
     _playlist.removeWhere((song) => song.id == songId);
-
     if (_playlist.isEmpty) {
       await stop();
-    } else if (_currentIndex >= _playlist.length) {
-      _currentIndex = _playlist.length - 1;
-      _loadSong(_playlist[_currentIndex]);
+      return;
     }
+    _currentIndex = _playlist.indexWhere((song) => song.id == currentId);
+    if (_currentIndex < 0) _currentIndex = 0;
+    _playlistLoad = _loadPlaylist();
+    await _playlistLoad;
     notifyListeners();
   }
 
   Future<void> play() async {
     try {
       if (_playlist.isEmpty) return;
-
-      if (currentSong == null) {
-        await _loadSong(_playlist[_currentIndex]);
+      await _playlistLoad;
+      _playbackError = null;
+      if (_audioPlayer.processingState == ja.ProcessingState.completed) {
+        await _audioPlayer.seek(
+          Duration.zero,
+          index: _autoPlayNext ? _currentIndex : 0,
+        );
       }
-
-      await _audioPlayer.resume();
+      unawaited(_audioPlayer.play().catchError(_reportPlaybackError));
       _isPlaying = true;
       notifyListeners();
-    } catch (e) {
-      debugPrint('Error playing: $e');
+    } catch (error) {
+      _reportPlaybackError(error);
     }
   }
 
@@ -246,140 +227,142 @@ class AudioPlayerService extends ChangeNotifier {
       await _audioPlayer.pause();
       _isPlaying = false;
       notifyListeners();
-    } catch (e) {
-      debugPrint('Error pausing: $e');
+    } catch (error) {
+      debugPrint('Error pausing: $error');
     }
   }
 
-  Future<void> playPause() async {
-    if (_isPlaying) {
-      await pause();
-    } else {
-      await play();
-    }
-  }
+  Future<void> playPause() => _isPlaying ? pause() : play();
 
   Future<void> stop() async {
+    await _audioPlayer.stop();
+    _isPlaying = false;
+    _currentPosition = Duration.zero;
+    positionNotifier.value = Duration.zero;
+    notifyListeners();
+  }
+
+  Future<void> closePlayer() async {
+    // Let any pending source load finish before clearing the native queue.
     try {
-      await _audioPlayer.stop();
-      _isPlaying = false;
-      _currentPosition = Duration.zero;
-      notifyListeners();
-    } catch (e) {
-      debugPrint('Error stopping: $e');
+      await _playlistLoad;
+    } catch (_) {
+      // A failed file must still be dismissible.
     }
+    await _audioPlayer.stop();
+    await _audioPlayer.clearAudioSources();
+    _playlist = [];
+    _originalPlaylist = [];
+    _currentIndex = 0;
+    _isPlaying = false;
+    _currentPosition = Duration.zero;
+    positionNotifier.value = Duration.zero;
+    _totalDuration = Duration.zero;
+    _playbackError = null;
+    notifyListeners();
   }
 
   Future<void> seek(Duration position) async {
+    final target = Duration(
+      milliseconds: position.inMilliseconds.clamp(
+        0,
+        _totalDuration.inMilliseconds,
+      ),
+    );
     try {
-      await _audioPlayer.seek(position);
-      notifyListeners();
-    } catch (e) {
-      debugPrint('Error seeking: $e');
+      await _audioPlayer.seek(target);
+      _currentPosition = target;
+      positionNotifier.value = target;
+    } catch (error) {
+      _reportPlaybackError(error);
     }
-  }
-
-  void _playNext() {
-    if (_playlist.isEmpty) return;
-
-    if (_repeatMode == RepeatMode.one) {
-      _loadSong(_playlist[_currentIndex]);
-      play();
-    } else {
-      int nextIndex = _currentIndex + 1;
-
-      if (nextIndex < _playlist.length) {
-        _currentIndex = nextIndex;
-      } else if (_repeatMode == RepeatMode.all) {
-        _currentIndex = 0;
-      } else {
-        stop();
-        return;
-      }
-
-      _loadSong(_playlist[_currentIndex]);
-      play();
-    }
-    notifyListeners();
   }
 
   void playNext() {
     if (_playlist.isEmpty) return;
-    _playNext();
+    final nextIndex = _currentIndex + 1;
+    if (nextIndex >= _playlist.length && _repeatMode != RepeatMode.all) {
+      unawaited(
+        _audioPlayer.seek(
+          Duration.zero,
+          index: _autoPlayNext ? _currentIndex : 0,
+        ),
+      );
+      return;
+    }
+    unawaited(playAtIndex(nextIndex % _playlist.length));
   }
 
   void playPrevious() {
     if (_playlist.isEmpty) return;
-
-    int prevIndex = _currentIndex - 1;
-
-    if (prevIndex >= 0) {
-      _currentIndex = prevIndex;
-    } else if (_repeatMode == RepeatMode.all) {
-      _currentIndex = _playlist.length - 1;
-    } else {
+    if (_currentPosition > const Duration(seconds: 3)) {
+      unawaited(_audioPlayer.seek(Duration.zero));
       return;
     }
-
-    _loadSong(_playlist[_currentIndex]);
-    play();
-    notifyListeners();
+    final previousIndex = _currentIndex - 1;
+    if (previousIndex < 0 && _repeatMode != RepeatMode.all) {
+      unawaited(_audioPlayer.seek(Duration.zero));
+      return;
+    }
+    unawaited(
+      playAtIndex((previousIndex + _playlist.length) % _playlist.length),
+    );
   }
 
-  void playAtIndex(int index) {
-    if (index >= 0 && index < _playlist.length) {
-      _currentIndex = index;
-      _loadSong(_playlist[_currentIndex]);
-      play();
+  Future<void> playAtIndex(int index) async {
+    if (index < 0 || index >= _playlist.length) return;
+    try {
+      await _playlistLoad;
+      if (_autoPlayNext) {
+        await _audioPlayer.seek(Duration.zero, index: index);
+      } else {
+        _currentIndex = index;
+        _playlistLoad = _loadPlaylist();
+        await _playlistLoad;
+      }
+      await play();
       notifyListeners();
+    } catch (error) {
+      _reportPlaybackError(error);
     }
   }
 
   void toggleShuffle() {
+    final songId = currentSong?.id;
     _isShuffled = !_isShuffled;
-
     if (_isShuffled) {
-      if (_playlist.isNotEmpty) {
-        final currentSong = _playlist[_currentIndex];
-        final otherSongs = _playlist.where((s) => s.id != currentSong.id).toList()..shuffle();
-        _playlist = [currentSong, ...otherSongs];
-        _currentIndex = 0;
-      }
+      final current = currentSong;
+      final remaining = _playlist.where((song) => song.id != songId).toList()
+        ..shuffle();
+      _playlist = current == null ? remaining : [current, ...remaining];
+      _currentIndex = 0;
     } else {
-      _playlist = List.from(_originalPlaylist);
-      if (_playlist.isNotEmpty) {
-        final currentSong = _originalPlaylist[_currentIndex];
-        _currentIndex = _originalPlaylist.indexOf(currentSong);
-        if (_currentIndex == -1) _currentIndex = 0;
-      }
+      _playlist = List<SongModel>.from(_originalPlaylist);
+      _currentIndex = _playlist.indexWhere((song) => song.id == songId);
+      if (_currentIndex < 0) _currentIndex = 0;
     }
-
+    _playlistLoad = _loadPlaylist();
     notifyListeners();
   }
 
   void toggleRepeatMode() {
-    switch (_repeatMode) {
-      case RepeatMode.off:
-        _repeatMode = RepeatMode.all;
-        break;
-      case RepeatMode.all:
-        _repeatMode = RepeatMode.one;
-        break;
-      case RepeatMode.one:
-        _repeatMode = RepeatMode.off;
-        break;
-    }
+    _repeatMode = switch (_repeatMode) {
+      RepeatMode.off => RepeatMode.all,
+      RepeatMode.all => RepeatMode.one,
+      RepeatMode.one => RepeatMode.off,
+    };
+    unawaited(_audioPlayer.setLoopMode(_toLoopMode(_repeatMode)));
     notifyListeners();
   }
 
   @override
   void dispose() {
-    _debounceTimer?.cancel();
     _positionSubscription?.cancel();
     _durationSubscription?.cancel();
     _playerStateSubscription?.cancel();
-    _playerCompleteSubscription?.cancel();
-    _audioPlayer.dispose();
+    _indexSubscription?.cancel();
+    unawaited(_audioPlayer.dispose());
+    positionNotifier.dispose();
     super.dispose();
   }
 }

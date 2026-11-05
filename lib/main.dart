@@ -4,13 +4,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/app_colors.dart';
 import 'services/audio_player_service.dart';
 import 'screens/main_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await JustAudioBackground.init(
+    androidNotificationChannelId: 'com.tabsap.audio_pro.playback',
+    androidNotificationChannelName: 'Audio playback',
+    androidNotificationOngoing: true,
+  );
   runApp(const MyApp());
 }
 
@@ -106,7 +112,7 @@ class _MyAppState extends State<MyApp> {
       builder: (context) => AlertDialog(
         title: const Text('Permission Needed'),
         content: const Text(
-            'This app needs storage permission to access your audio files.'
+          'This app needs storage permission to access your audio files.',
         ),
         actions: [
           TextButton(
@@ -131,7 +137,7 @@ class _MyAppState extends State<MyApp> {
       builder: (context) => AlertDialog(
         title: const Text('Permission Required'),
         content: const Text(
-            'Storage permission is required. Please enable it from app settings.'
+          'Storage permission is required. Please enable it from app settings.',
         ),
         actions: [
           TextButton(
@@ -157,9 +163,7 @@ class _MyAppState extends State<MyApp> {
         debugShowCheckedModeBanner: false,
         home: Scaffold(
           backgroundColor: AppColors.lightBackground,
-          body: const Center(
-            child: CircularProgressIndicator(),
-          ),
+          body: const Center(child: CircularProgressIndicator()),
         ),
       );
     }
@@ -225,9 +229,9 @@ class PermissionScreen extends StatelessWidget {
               Text(
                 'This app needs storage permission to access and play your audio files',
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Colors.grey.shade600,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(color: Colors.grey.shade600),
               ),
               const SizedBox(height: 30),
               ElevatedButton(
@@ -235,7 +239,10 @@ class PermissionScreen extends StatelessWidget {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Theme.of(context).primaryColor,
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 40,
+                    vertical: 15,
+                  ),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(30),
                   ),

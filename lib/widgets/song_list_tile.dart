@@ -1,5 +1,3 @@
-
-import 'package:audio_pro/core/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import '../core/theme/app_colors.dart';
 import '../models/song_model.dart';
@@ -12,6 +10,9 @@ class SongListTile extends StatelessWidget {
   final VoidCallback? onToggleFavorite;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+  final VoidCallback? onDownload;
+  final bool isDownloaded;
+  final bool isDownloading;
 
   const SongListTile({
     super.key,
@@ -21,14 +22,28 @@ class SongListTile extends StatelessWidget {
     this.isFavorite = false,
     this.onToggleFavorite,
     this.onEdit,
-    this.onDelete
+    this.onDelete,
+    this.onDownload,
+    this.isDownloaded = false,
+    this.isDownloading = false,
   });
 
   String _formatDuration(Duration duration) {
+    if (duration <= Duration.zero) return '--:--';
     String twoDigits(int n) => n.toString().padLeft(2, '0');
     final minutes = twoDigits(duration.inMinutes.remainder(60));
     final seconds = twoDigits(duration.inSeconds.remainder(60));
     return '$minutes:$seconds';
+  }
+
+  Widget _menuLabel(IconData icon, String label, {Color? color}) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: color),
+        const SizedBox(width: 12),
+        Text(label, style: TextStyle(color: color)),
+      ],
+    );
   }
 
   @override
@@ -49,7 +64,10 @@ class SongListTile extends StatelessWidget {
         ],
       ),
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), // Increased vertical padding
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 8,
+        ), // Increased vertical padding
         leading: Stack(
           children: [
             Container(
@@ -65,19 +83,19 @@ class SongListTile extends StatelessWidget {
                 borderRadius: BorderRadius.circular(8),
                 image: song.coverUrl != null
                     ? DecorationImage(
-                  image: NetworkImage(song.coverUrl!),
-                  fit: BoxFit.cover,
-                )
+                        image: NetworkImage(song.coverUrl!),
+                        fit: BoxFit.cover,
+                      )
                     : null,
               ),
               child: song.coverUrl == null
                   ? Center(
-                child:  Icon(
-                  Icons.music_note,
-                  color: AppColors.lightBackground,
-                  size: 24, // Fixed size
-                ),
-              )
+                      child: Icon(
+                        Icons.music_note,
+                        color: AppColors.lightBackground,
+                        size: 24, // Fixed size
+                      ),
+                    )
                   : null,
             ),
             if (song.isLocal)
@@ -115,51 +133,69 @@ class SongListTile extends StatelessWidget {
             fontSize: 11, // Fixed font size
           ),
         ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+        trailing: PopupMenuButton<String>(
+          tooltip: 'Song options',
+          icon: Icon(
+            Icons.more_vert,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          onSelected: (action) {
+            switch (action) {
+              case 'download':
+                onDownload?.call();
+                break;
+              case 'favorite':
+                onToggleFavorite?.call();
+                break;
+              case 'edit':
+                onEdit?.call();
+                break;
+              case 'delete':
+                onDelete?.call();
+                break;
+            }
+          },
+          itemBuilder: (context) => [
+            if (onDownload != null || isDownloaded || isDownloading)
+              PopupMenuItem(
+                value: 'download',
+                enabled: !isDownloaded && !isDownloading && onDownload != null,
+                child: _menuLabel(
+                  isDownloaded ? Icons.download_done : Icons.download_outlined,
+                  isDownloading
+                      ? 'Downloading…'
+                      : isDownloaded
+                      ? 'Available offline'
+                      : 'Download audio',
+                ),
+              ),
             if (onToggleFavorite != null)
-              IconButton(
-                icon: Icon(
+              PopupMenuItem(
+                value: 'favorite',
+                child: _menuLabel(
                   isFavorite ? Icons.favorite : Icons.favorite_border,
-                  color: isFavorite ? Colors.red : theme.colorScheme.primary,
-                  size: 20, // Fixed size
+                  isFavorite ? 'Remove from favorites' : 'Add to favorites',
                 ),
-                onPressed: onToggleFavorite,
-                constraints: const BoxConstraints(
-                  minWidth: 32, // Added constraints
-                  minHeight: 32,
-                ),
-                padding: EdgeInsets.zero,
               ),
             if (onEdit != null)
-              IconButton(
-                icon: Icon(
-                  Icons.edit,
-                  color: theme.colorScheme.primary,
-                  size: 20, // Fixed size
-                ),
-                onPressed: onEdit,
-                constraints: const BoxConstraints(
-                  minWidth: 32, // Added constraints
-                  minHeight: 32,
-                ),
-                padding: EdgeInsets.zero,
+              PopupMenuItem(
+                value: 'edit',
+                child: _menuLabel(Icons.edit_outlined, 'Edit song'),
               ),
-            if(onDelete != null)
-              IconButton(
-                icon: Icon(
-                  Icons.delete,
-                  color: theme.colorScheme.primary,
-                  size: 20, // Fixed size
+            if (onDelete != null) ...[
+              const PopupMenuDivider(),
+              PopupMenuItem(
+                value: 'delete',
+                child: _menuLabel(
+                  Icons.delete_outline,
+                  'Delete song',
+                  color: theme.colorScheme.error,
                 ),
-                onPressed: onDelete,
-                constraints: const BoxConstraints(
-                  minWidth: 32, // Added constraints
-                  minHeight: 32,
-                ),
-                padding: EdgeInsets.zero,
               ),
+            ],
           ],
         ),
         onTap: onTap,

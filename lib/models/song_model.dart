@@ -10,6 +10,7 @@ class SongModel extends Equatable {
   final Duration duration;
   final List<String> genres;
   final bool isLocal;
+  final bool isDownloaded;
 
   const SongModel({
     required this.id,
@@ -21,10 +22,22 @@ class SongModel extends Equatable {
     required this.duration,
     this.genres = const [],
     this.isLocal = false,
+    this.isDownloaded = false,
   });
 
   @override
-  List<Object?> get props => [id, title, artist, album, coverUrl, audioUrl, duration, genres, isLocal];
+  List<Object?> get props => [
+    id,
+    title,
+    artist,
+    album,
+    coverUrl,
+    audioUrl,
+    duration,
+    genres,
+    isLocal,
+    isDownloaded,
+  ];
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -36,6 +49,7 @@ class SongModel extends Equatable {
     'duration': duration.inSeconds,
     'genres': genres,
     'isLocal': isLocal,
+    'isDownloaded': isDownloaded,
   };
 
   factory SongModel.fromJson(Map<String, dynamic> json) => SongModel(
@@ -48,5 +62,6 @@ class SongModel extends Equatable {
     duration: Duration(seconds: json['duration']),
     genres: List<String>.from(json['genres']),
     isLocal: json['isLocal'] ?? false,
+    isDownloaded: json['isDownloaded'] ?? false,
   );
 }

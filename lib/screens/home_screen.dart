@@ -1,11 +1,10 @@
 import 'dart:io';
-import 'dart:math';
 import 'package:audio_pro/screens/notifications/notifications_screen.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:image_picker/image_picker.dart';
 import 'dart:convert';
 import '../core/theme/app_colors.dart';
 import '../core/utils/responsive_helper.dart';
@@ -37,6 +36,10 @@ class _HomeScreenState extends State<HomeScreen>
   String _searchQuery = '';
   String _selectedCategory = 'All';
   bool _isSearching = false;
+  final Set<String> _downloadingSongIds = {};
+  final ImagePicker _imagePicker = ImagePicker();
+  bool _isImportingVideo = false;
+  bool _isImportingAudio = false;
 
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
@@ -45,6 +48,7 @@ class _HomeScreenState extends State<HomeScreen>
     'All',
     'Favorites',
     'Recently Added',
+    'Downloads',
     'Pop',
     'Rock',
     'Hip Hop',
@@ -108,6 +112,8 @@ class _HomeScreenState extends State<HomeScreen>
         matchesCategory = favoriteSongs.any((s) => s.id == song.id);
       } else if (_selectedCategory == 'Recently Added') {
         matchesCategory = true;
+      } else if (_selectedCategory == 'Downloads') {
+        matchesCategory = song.isDownloaded;
       } else if (_selectedCategory != 'All' &&
           _selectedCategory != 'Favorites') {
         matchesCategory = song.genres.contains(_selectedCategory);
@@ -179,121 +185,184 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _uploadAudio() async {
+    if (_isImportingAudio || _isImportingVideo) return;
+    setState(() => _isImportingAudio = true);
+    const extensions = [
+      'mp3',
+      'wav',
+      'aac',
+      'flac',
+      'm4a',
+      'aiff',
+      'aif',
+      'ogg',
+      'opus',
+      'mpeg',
+      'mp4',
+    ];
     try {
-      FilePickerResult? result = await FilePicker.platform.pickFiles(
-        type: FileType.audio,
-        allowMultiple: true,
+      // FileType.audio opens the Music library on iOS. Use the document
+      // picker for audio files stored on the device or in iCloud Drive.
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: extensions,
       );
-
-      if (result != null) {
-        int successCount = 0;
-
-        for (var file in result.files) {
-          if (file.path != null) {
-            // Extension check manually
-            final extension = file.name.split('.').last.toLowerCase();
-            final audioExtensions = [
-              'mp3',
-              'wav',
-              'aac',
-              'flac',
-              'm4a',
-              'ogg',
-              'opus',
-              'mpeg',
-              'mp4',
-            ];
-
-            if (!audioExtensions.contains(extension)) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('${file.name} is not a supported audio file'),
-                  backgroundColor: Colors.orange,
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-              continue;
-            }
-
-            // Clean filename for Windows
-            String fileName = file.name;
-            if (Platform.isWindows) {
-              fileName = fileName.replaceAll(RegExp(r'[<>:"/\\|?*]'), '_');
-              fileName = fileName.replaceAll(' ', '_');
-            }
-
-            final appDir = await getApplicationDocumentsDirectory();
-            final localFile = File('${appDir.path}/$fileName');
-
-            // Copy file if it doesn't exist
-            if (!await localFile.exists()) {
-              await File(file.path!).copy(localFile.path);
-            }
-
-            // Verify file was copied
-            if (!await localFile.exists()) {
-              debugPrint('Failed to copy file: ${file.path}');
-              continue;
-            }
-
-            final audioDuration = Duration(
-              minutes: Random().nextInt(4) + 2,
-              seconds: Random().nextInt(59),
-            );
-
-            final song = SongModel(
-              id:
-                  DateTime.now().millisecondsSinceEpoch.toString() +
-                  Random().nextInt(1000).toString(),
-              title: file.name.split('.').first,
-              artist: 'Unknown Artist',
-              album: 'Unknown Album',
-              coverUrl: null,
-              audioUrl: localFile.path,
-              duration: audioDuration,
-              isLocal: true,
-              genres: [],
-            );
-
-            setState(() {
-              uploadedSongs.add(song);
-            });
-
-            successCount++;
+      if (result.isEmpty || !mounted) return;
+      final documents = await getApplicationDocumentsDirectory();
+      final directory = Directory('${documents.path}/Audio');
+      await directory.create(recursive: true);
+      final imported = <SongModel>[];
+      int failed = 0;
+      for (final file in result) {
+        File? destination;
+        try {
+          final extension = file.name.split('.').last.toLowerCase();
+          if (file.path == null || !extensions.contains(extension)) {
+            failed++;
+            continue;
           }
-        }
-
-        if (successCount > 0) {
-          await _saveSongs();
-          _filterSongs();
-
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                '$successCount audio file(s) uploaded successfully',
-              ),
-              backgroundColor: AppColors.success,
-              behavior: SnackBarBehavior.floating,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              duration: const Duration(seconds: 2),
+          final id =
+              '${DateTime.now().microsecondsSinceEpoch}_${imported.length}';
+          destination = File('${directory.path}/$id.$extension');
+          await File(file.path!).copy(destination.path);
+          if (await destination.length() == 0) {
+            throw const FileSystemException('The selected file is empty');
+          }
+          imported.add(
+            SongModel(
+              id: id,
+              title: file.name.replaceFirst(RegExp(r'\.[^.]+$'), ''),
+              artist: 'Unknown Artist',
+              album: 'Imported audio',
+              audioUrl: destination.path,
+              duration: Duration.zero,
+              isLocal: true,
             ),
           );
+        } catch (error) {
+          failed++;
+          debugPrint('Audio import failed: $error');
+          try {
+            if (destination != null && await destination.exists()) {
+              await destination.delete();
+            }
+          } catch (error) {
+            debugPrint('Could not clean incomplete import: $error');
+          }
         }
       }
-    } catch (e) {
-      debugPrint('Upload error: $e');
+      if (!mounted) return;
+      if (imported.isNotEmpty) {
+        setState(() {
+          uploadedSongs.insertAll(0, imported);
+          _filterSongs();
+        });
+        await _saveSongs();
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Error uploading audio: ${e.toString()}'),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
+          content: Text(
+            imported.isEmpty
+                ? 'No audio was imported. Please choose a downloaded audio file.'
+                : '${imported.length} audio file(s) added${failed > 0 ? '. $failed file(s) could not be imported.' : '.'}',
           ),
         ),
       );
+    } catch (error) {
+      debugPrint('Audio picker failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not open or read the selected files. Please try again.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isImportingAudio = false);
+    }
+  }
+
+  Future<void> _uploadVideoFromGallery() async {
+    if (_isImportingVideo || _isImportingAudio) return;
+    _isImportingVideo = true;
+    File? copiedVideo;
+    bool addedToLibrary = false;
+    try {
+      final video = await _imagePicker.pickVideo(source: ImageSource.gallery);
+      if (video == null || !mounted) return;
+
+      final source = File(video.path);
+      if (!await source.exists()) {
+        throw const FileSystemException('The selected video could not be read');
+      }
+
+      final documents = await getApplicationDocumentsDirectory();
+      final mediaDirectory = Directory('${documents.path}/Videos');
+      await mediaDirectory.create(recursive: true);
+
+      final originalName = video.name;
+      final extension = originalName.contains('.')
+          ? originalName.substring(originalName.lastIndexOf('.')).toLowerCase()
+          : '.mp4';
+      final safeTitle = originalName
+          .replaceFirst(RegExp(r'\.[^.]+$'), '')
+          .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      final id = DateTime.now().microsecondsSinceEpoch.toString();
+      copiedVideo = File('${mediaDirectory.path}/${id}_$safeTitle$extension');
+      await source.copy(copiedVideo.path);
+
+      if (!mounted) {
+        await copiedVideo.delete();
+        return;
+      }
+
+      final song = SongModel(
+        id: id,
+        title: safeTitle.replaceAll('_', ' '),
+        artist: 'Video audio',
+        album: 'Gallery videos',
+        audioUrl: copiedVideo.path,
+        // The shared background player reads duration when playback starts.
+        // Creating a second just_audio player here breaks background playback.
+        duration: Duration.zero,
+        genres: const [],
+        isLocal: true,
+      );
+
+      setState(() {
+        uploadedSongs.insert(0, song);
+        _filterSongs();
+      });
+      addedToLibrary = true;
+      await _saveSongs();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('"${song.title}" added from your video')),
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Video import failed: $error\n$stackTrace');
+      if (!addedToLibrary && copiedVideo != null) {
+        try {
+          if (await copiedVideo.exists()) await copiedVideo.delete();
+        } catch (cleanupError) {
+          debugPrint('Could not remove incomplete video: $cleanupError');
+        }
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not import this video. Please try again with a video saved on your device.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      _isImportingVideo = false;
     }
   }
 
@@ -430,35 +499,111 @@ class _HomeScreenState extends State<HomeScreen>
     await _saveFavorites();
   }
 
-  void _playSong(BuildContext context, List<SongModel> songs, int index) {
-    final audioService = context.read<AudioPlayerService>();
+  Future<void> _downloadSong(SongModel song) async {
+    if (song.isDownloaded || _downloadingSongIds.contains(song.id)) return;
 
-    // Windows ke liye special handling
-    if (Platform.isWindows) {
-      final fixedSongs = songs.map((song) {
-        if (song.isLocal) {
-          // URI encode mat karo, direct path use karo
-          return SongModel(
-            id: song.id,
-            title: song.title,
-            artist: song.artist,
-            album: song.album,
-            coverUrl: song.coverUrl,
-            audioUrl: song.audioUrl, // Direct path use karo
-            duration: song.duration,
-            genres: song.genres,
-            isLocal: song.isLocal,
-          );
+    setState(() => _downloadingSongIds.add(song.id));
+    final messenger = ScaffoldMessenger.of(context);
+    HttpClient? client;
+    File? destinationFile;
+
+    try {
+      final documents = await getApplicationDocumentsDirectory();
+      final downloadsDirectory = Directory('${documents.path}/Downloads');
+      await downloadsDirectory.create(recursive: true);
+
+      final uri = Uri.tryParse(song.audioUrl);
+      final sourceIsNetwork =
+          uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
+      final sourceName = sourceIsNetwork && uri.pathSegments.isNotEmpty
+          ? uri.pathSegments.last
+          : song.audioUrl.split(RegExp(r'[/\\]')).last;
+      final safeName = sourceName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final extension = safeName.contains('.')
+          ? safeName.split('.').last
+          : 'audio';
+      final fileName =
+          '${song.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}.$extension';
+      destinationFile = File('${downloadsDirectory.path}/$fileName');
+
+      if (sourceIsNetwork) {
+        client = HttpClient();
+        final request = await client.getUrl(uri);
+        final response = await request.close();
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw HttpException('Server returned ${response.statusCode}');
         }
-        return song;
-      }).toList();
-      audioService.setPlaylist(fixedSongs, initialIndex: index);
-    } else {
-      audioService.setPlaylist(songs, initialIndex: index);
+        await response.pipe(destinationFile.openWrite());
+      } else {
+        final sourceFile = File(song.audioUrl);
+        if (!await sourceFile.exists()) {
+          throw const FileSystemException('Audio file was not found');
+        }
+        if (sourceFile.absolute.path != destinationFile.absolute.path) {
+          await sourceFile.copy(destinationFile.path);
+        }
+      }
+
+      final downloadedSong = SongModel(
+        id: song.id,
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        coverUrl: song.coverUrl,
+        audioUrl: destinationFile.path,
+        duration: song.duration,
+        genres: song.genres,
+        isLocal: true,
+        isDownloaded: true,
+      );
+      final songIndex = uploadedSongs.indexWhere((item) => item.id == song.id);
+      if (songIndex >= 0) uploadedSongs[songIndex] = downloadedSong;
+      final favoriteIndex = favoriteSongs.indexWhere(
+        (item) => item.id == song.id,
+      );
+      if (favoriteIndex >= 0) favoriteSongs[favoriteIndex] = downloadedSong;
+      _filterSongs();
+      await _saveSongs();
+      await _saveFavorites();
+
+      if (mounted) {
+        setState(() {});
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('"${song.title}" saved for offline listening'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (destinationFile != null && await destinationFile.exists()) {
+        await destinationFile.delete();
+      }
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('Could not download "${song.title}": $error')),
+        );
+      }
+    } finally {
+      client?.close(force: true);
+      if (mounted) setState(() => _downloadingSongIds.remove(song.id));
     }
+  }
 
-    audioService.play();
-
+  Future<void> _playSong(
+    BuildContext context,
+    List<SongModel> songs,
+    int index,
+  ) async {
+    final audioService = context.read<AudioPlayerService>();
+    audioService.setPlaylist(songs, initialIndex: index);
+    await audioService.play();
+    if (!context.mounted) return;
+    if (audioService.playbackError != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(audioService.playbackError!)));
+      return;
+    }
     Navigator.of(
       context,
     ).push(MaterialPageRoute(builder: (_) => const AudioPlayerScreen()));
@@ -479,13 +624,10 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   void _navigateToDownloads() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Downloads screen coming soon'),
-        backgroundColor: AppColors.info,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    setState(() {
+      _selectedCategory = 'Downloads';
+      _filterSongs();
+    });
   }
 
   @override
@@ -505,19 +647,6 @@ class _HomeScreenState extends State<HomeScreen>
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      floatingActionButton: isMobile
-          ? ScaleTransition(
-              scale: _fadeAnimation,
-              child: FloatingActionButton.extended(
-                onPressed: _uploadAudio,
-                icon: const Icon(Icons.upload_file),
-                label: const Text('Upload'),
-                backgroundColor: AppColors.lightPrimary,
-                foregroundColor: Colors.white,
-                elevation: 4,
-              ),
-            )
-          : null,
       body: Row(
         children: [
           // Desktop Sidebar
@@ -530,141 +659,69 @@ class _HomeScreenState extends State<HomeScreen>
               slivers: [
                 // App Bar
                 SliverAppBar(
-                  floating: true,
                   pinned: true,
-                  backgroundColor: Colors.transparent,
-                  elevation: 0,
-                  flexibleSpace: FlexibleSpaceBar(
-                    titlePadding: EdgeInsets.zero,
-                    title: Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: isDesktop ? 32 : 20,
+                  toolbarHeight: 80,
+                  backgroundColor: theme.scaffoldBackgroundColor,
+                  surfaceTintColor: Colors.transparent,
+                  titleSpacing: 20,
+                  title: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              theme.colorScheme.primary,
+                              theme.colorScheme.secondary,
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Icon(
+                          Icons.music_note_rounded,
+                          color: Colors.white,
+                        ),
                       ),
-                      child: Row(
+                      const SizedBox(width: 12),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Container(
-                            width: isDesktop ? 50 : 45,
-                            height: isDesktop ? 50 : 45,
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [
-                                  AppColors.lightPrimary,
-                                  AppColors.lightSecondary,
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Icon(
-                              Icons.music_note,
-                              color: Colors.white,
+                          Text(
+                            'Your music, anywhere',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  'Welcome back,',
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: isDark
-                                        ? Colors.grey.shade400
-                                        : Colors.grey.shade600,
-                                    fontSize: ResponsiveHelper.getFontSize(
-                                      context,
-                                      mobile: 14,
-                                      desktop: 15,
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  isDesktop ? 'Audio Player' : 'Audio',
-                                  style: theme.textTheme.titleLarge?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: ResponsiveHelper.getFontSize(
-                                      context,
-                                      mobile: 20,
-                                      desktop: 22,
-                                    ),
-                                  ),
-                                ),
-                              ],
+                          Text(
+                            'Audio Library',
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                          if (!isDesktop)
-                            // Add this import
-                            // In the build method, add notification icon with badge
-                            Consumer<NotificationService>(
-                              builder: (context, notificationService, child) {
-                                return Stack(
-                                  children: [
-                                    Container(
-                                      decoration: BoxDecoration(
-                                        color: theme.cardColor,
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: IconButton(
-                                        icon: const Icon(
-                                          Icons.notifications_none,
-                                        ),
-                                        onPressed: () {
-                                          Navigator.pushReplacement(context, MaterialPageRoute(builder: (_)=>NotificationsScreen()));
-                                        },
-                                      ),
-                                    ),
-                                    if (notificationService.unreadCount > 0)
-                                      Positioned(
-                                        right: 6,
-                                        top: 6,
-                                        child: Container(
-                                          padding: const EdgeInsets.all(2),
-                                          decoration: BoxDecoration(
-                                            color: Colors.red,
-                                            borderRadius: BorderRadius.circular(
-                                              10,
-                                            ),
-                                          ),
-                                          constraints: const BoxConstraints(
-                                            minWidth: 16,
-                                            minHeight: 16,
-                                          ),
-                                          child: Text(
-                                            notificationService.unreadCount > 9
-                                                ? '9+'
-                                                : '${notificationService.unreadCount}',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                            textAlign: TextAlign.center,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                );
-                              },
-                            ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
-                  actions: isDesktop
-                      ? [
-                          Container(
-                            margin: const EdgeInsets.only(right: 24),
-                            decoration: BoxDecoration(
-                              color: theme.cardColor,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: IconButton(
-                              icon: const Icon(Icons.notifications_none),
-                              onPressed: () {},
-                            ),
+                  actions: [
+                    Consumer<NotificationService>(
+                      builder: (context, notifications, _) => IconButton(
+                        tooltip: 'Notifications',
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => NotificationsScreen(),
                           ),
-                        ]
-                      : null,
+                        ),
+                        icon: Badge(
+                          isLabelVisible: notifications.unreadCount > 0,
+                          label: Text('${notifications.unreadCount}'),
+                          child: const Icon(Icons.notifications_none_rounded),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
                 ),
 
                 // Search Bar
@@ -675,7 +732,7 @@ class _HomeScreenState extends State<HomeScreen>
                       vertical: 8,
                     ),
                     child: Container(
-                      height: isDesktop ? 50 : 45,
+                      height: 50,
                       decoration: BoxDecoration(
                         color: Theme.of(context).cardColor,
                         borderRadius: BorderRadius.circular(14),
@@ -703,9 +760,7 @@ class _HomeScreenState extends State<HomeScreen>
                               controller: _searchController,
                               onChanged: (value) => _filterSongs(),
                               decoration: InputDecoration(
-                                hintText: isDesktop
-                                    ? 'Searching...'
-                                    : 'Searching...',
+                                hintText: 'Search songs or artists',
                                 hintStyle: TextStyle(
                                   fontSize: isDesktop ? 15 : 14,
                                   color:
@@ -715,6 +770,10 @@ class _HomeScreenState extends State<HomeScreen>
                                       : Colors.grey.shade400,
                                 ),
                                 border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
+                                filled: false,
                                 isDense: true,
                                 contentPadding: EdgeInsets.zero,
                               ),
@@ -748,10 +807,87 @@ class _HomeScreenState extends State<HomeScreen>
                   ),
                 ),
 
+                SliverToBoxAdapter(
+                  child: Container(
+                    margin: EdgeInsets.fromLTRB(
+                      isDesktop ? 32 : 20,
+                      8,
+                      isDesktop ? 32 : 20,
+                      20,
+                    ),
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(22),
+                      gradient: LinearGradient(
+                        colors: [
+                          theme.colorScheme.primary.withValues(alpha: 0.18),
+                          theme.colorScheme.secondary.withValues(alpha: 0.08),
+                        ],
+                      ),
+                      border: Border.all(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.2),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Make it your library',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Add videos or audio. Listen wherever you go.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _isImportingAudio
+                                  ? null
+                                  : _uploadVideoFromGallery,
+                              icon: const Icon(
+                                Icons.video_library_outlined,
+                                size: 18,
+                              ),
+                              label: const Text('Add video'),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: theme.colorScheme.primary,
+                                foregroundColor: Colors.white,
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _isImportingAudio
+                                  ? null
+                                  : _uploadAudio,
+                              icon: const Icon(
+                                Icons.audio_file_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                _isImportingAudio
+                                    ? 'Importing…'
+                                    : 'Import audio',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
                 // Categories
                 SliverToBoxAdapter(
                   child: SizedBox(
-                    height: isDesktop ? 55 : 50,
+                    height: 38,
                     child: ListView.builder(
                       scrollDirection: Axis.horizontal,
                       padding: EdgeInsets.symmetric(
@@ -785,14 +921,14 @@ class _HomeScreenState extends State<HomeScreen>
                   child: Padding(
                     padding: EdgeInsets.symmetric(
                       horizontal: isDesktop ? 32 : 20,
-                      vertical: 20,
+                      vertical: 12,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          'Quick Access',
+                          'Your collection',
                           style: theme.textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.bold,
                             fontSize: ResponsiveHelper.getFontSize(
@@ -802,18 +938,17 @@ class _HomeScreenState extends State<HomeScreen>
                             ),
                           ),
                         ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 12),
                         GridView.builder(
                           shrinkWrap: true,
+                          padding: EdgeInsets.zero,
+                          primary: false,
                           physics: const NeverScrollableScrollPhysics(),
                           gridDelegate:
                               SliverGridDelegateWithFixedCrossAxisCount(
                                 crossAxisCount:
                                     ResponsiveHelper.getCrossAxisCount(context),
-                                childAspectRatio:
-                                    ResponsiveHelper.getCardAspectRatio(
-                                      context,
-                                    ),
+                                mainAxisExtent: 78,
                                 crossAxisSpacing:
                                     ResponsiveHelper.getGridSpacing(context),
                                 mainAxisSpacing:
@@ -826,6 +961,13 @@ class _HomeScreenState extends State<HomeScreen>
                               title: item['title'],
                               icon: item['icon'],
                               color: item['color'],
+                              count: item['title'] == 'Favorites'
+                                  ? favoriteSongs.length
+                                  : item['title'] == 'Downloads'
+                                  ? uploadedSongs
+                                        .where((song) => song.isDownloaded)
+                                        .length
+                                  : null,
                               onTap: () {
                                 if (item['title'] == 'Favorites') {
                                   setState(() {
@@ -859,9 +1001,11 @@ class _HomeScreenState extends State<HomeScreen>
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            filteredSongs.isEmpty
-                                ? 'All Songs'
-                                : 'Search Results',
+                            _searchQuery.isNotEmpty
+                                ? 'Search Results'
+                                : _selectedCategory == 'All'
+                                ? 'Your songs'
+                                : _selectedCategory,
                             style: theme.textTheme.titleLarge?.copyWith(
                               fontWeight: FontWeight.bold,
                               fontSize: ResponsiveHelper.getFontSize(
@@ -883,26 +1027,45 @@ class _HomeScreenState extends State<HomeScreen>
                                 ),
                               ),
                             ),
+                          if (_searchQuery.isEmpty)
+                            IconButton(
+                              tooltip: 'Import audio from Files',
+                              onPressed: _isImportingAudio
+                                  ? null
+                                  : _uploadAudio,
+                              icon: _isImportingAudio
+                                  ? const SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.library_add_outlined),
+                            ),
                         ],
                       ),
                     ),
                   ),
                 ),
+                if (filteredSongs.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isDesktop ? 32 : 20,
+                      ),
+                      child: _buildEmptyLibraryCard(context),
+                    ),
+                  ),
                 // Song List
                 SliverPadding(
                   padding: EdgeInsets.symmetric(
                     horizontal: isDesktop ? 32 : 20,
                   ),
                   sliver: SliverList.builder(
-                    itemCount:
-                        (filteredSongs.isEmpty
-                                ? allSongs.length
-                                : filteredSongs.length)
-                            .clamp(0, 100),
+                    itemCount: filteredSongs.length,
                     itemBuilder: (context, index) {
-                      final songs = filteredSongs.isEmpty
-                          ? allSongs
-                          : filteredSongs;
+                      final songs = filteredSongs;
                       if (songs.isEmpty) return const SizedBox();
 
                       final song = songs[index];
@@ -918,6 +1081,11 @@ class _HomeScreenState extends State<HomeScreen>
                           isFavorite: isFavorite,
                           onTap: () => _playSong(context, songs, index),
                           onToggleFavorite: () => _toggleFavorite(song),
+                          isDownloaded: song.isDownloaded,
+                          isDownloading: _downloadingSongIds.contains(song.id),
+                          onDownload: song.isDownloaded
+                              ? null
+                              : () => _downloadSong(song),
                           onEdit: uploadedSongs.contains(song)
                               ? () => _editSong(context, song)
                               : null,
@@ -930,7 +1098,7 @@ class _HomeScreenState extends State<HomeScreen>
                   ),
                 ),
 
-                const SliverPadding(padding: EdgeInsets.only(bottom: 80)),
+                const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
               ],
             ),
           ),
@@ -939,6 +1107,86 @@ class _HomeScreenState extends State<HomeScreen>
       bottomNavigationBar: !isDesktop && audioService.currentSong != null
           ? _NowPlayingBar(song: audioService.currentSong!)
           : null,
+    );
+  }
+
+  Widget _buildEmptyLibraryCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final noSearchMatches = _searchQuery.isNotEmpty;
+    final title = noSearchMatches ? 'No songs found' : 'Your library is empty';
+    final message = noSearchMatches
+        ? 'Try another title or artist name.'
+        : 'Choose a video from your gallery and add its audio here.';
+
+    return Container(
+      margin: const EdgeInsets.only(top: 8, bottom: 32),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            theme.colorScheme.primary.withOpacity(0.16),
+            theme.cardColor,
+          ],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: theme.colorScheme.primary.withOpacity(0.18)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary.withOpacity(0.16),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(
+              noSearchMatches ? Icons.search_off : Icons.video_library_outlined,
+              color: theme.colorScheme.primary,
+              size: 27,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(message, style: theme.textTheme.bodySmall),
+                if (!noSearchMatches) ...[
+                  const SizedBox(height: 12),
+                  TextButton.icon(
+                    onPressed: _uploadVideoFromGallery,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('Choose video'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      minimumSize: const Size(0, 38),
+                      backgroundColor: theme.colorScheme.primary.withOpacity(
+                        0.12,
+                      ),
+                    ),
+                  ),
+                ] else ...[
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: _searchController.clear,
+                    child: const Text('Clear search'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1005,9 +1253,9 @@ class _HomeScreenState extends State<HomeScreen>
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
             child: ElevatedButton.icon(
-              onPressed: _uploadAudio,
-              icon: const Icon(Icons.upload_file),
-              label: const Text('Upload Audio'),
+              onPressed: _uploadVideoFromGallery,
+              icon: const Icon(Icons.video_library_outlined),
+              label: const Text('Add Video'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.lightPrimary,
                 foregroundColor: Colors.white,
@@ -1209,7 +1457,6 @@ class _NowPlayingBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final audioService = context.watch<AudioPlayerService>();
-    final isMobile = ResponsiveHelper.isMobile(context);
 
     return GestureDetector(
       onTap: () {
@@ -1234,7 +1481,7 @@ class _NowPlayingBar extends StatelessWidget {
           ],
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
             children: [
               Container(
@@ -1296,21 +1543,19 @@ class _NowPlayingBar extends StatelessWidget {
                         color: Colors.white,
                         size: 24,
                       ),
-                      onPressed: () {
-                        final playlist = audioService.playlist;
-                        if (playlist.isNotEmpty) {
-                          final nextIndex =
-                              (audioService.currentIndex + 1) % playlist.length;
-                          audioService.setPlaylist(
-                            playlist,
-                            initialIndex: nextIndex,
-                          );
-                          audioService.play();
-                        }
-                      },
+                      onPressed: audioService.playNext,
                     ),
                   ],
                 ),
+              ),
+              IconButton(
+                tooltip: 'Stop and close player',
+                icon: const Icon(
+                  Icons.close_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
+                onPressed: audioService.closePlayer,
               ),
             ],
           ),
