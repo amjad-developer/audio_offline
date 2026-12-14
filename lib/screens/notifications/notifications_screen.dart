@@ -1,4 +1,4 @@
-import 'package:audio_pro/screens/main_screen.dart';
+import 'package:audio_player/screens/main_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme/app_colors.dart';

@@ -1,5 +1,40 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-<defs><linearGradient id="background" x2="1" y2="1"><stop stop-color="#784CEB"/><stop offset="1" stop-color="#E04D99"/></linearGradient></defs>
-<path fill="url(#background)" d="M0 0H1024V1024H0Z"/>
-<path fill="white" transform="translate(-32 16)" d="M 568,286 L 682,264 L 682,362 L 602,378 L 602,624 C 602,688 553,728 495,728 C 440,728 405,697 405,653 C 405,601 451,563 509,563 C 531,563 551,568 568,577 Z"/>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#1E3A8F;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#3B82F6;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <!-- Background with subtle gradient -->
+  <rect width="1024" height="1024" fill="url(#bg)" rx="220" ry="220"/>
+  
+  <!-- Headphone icon - clean and professional -->
+  <g fill="none" stroke="white" stroke-width="32" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Headband -->
+    <path d="M 312 480 Q 312 320 512 320 Q 712 320 712 480"/>
+    
+    <!-- Left ear cup -->
+    <rect x="248" y="480" width="128" height="192" rx="32" fill="white" opacity="0.95"/>
+    
+    <!-- Right ear cup -->
+    <rect x="648" y="480" width="128" height="192" rx="32" fill="white" opacity="0.95"/>
+    
+    <!-- Sound waves inside cups -->
+    <g stroke="#3B82F6" stroke-width="20" opacity="0.8">
+      <path d="M 290 540 L 290 620"/>
+      <path d="M 320 520 L 320 640"/>
+      <path d="M 350 540 L 350 620"/>
+    </g>
+    
+    <g stroke="#3B82F6" stroke-width="20" opacity="0.8">
+      <path d="M 690 540 L 690 620"/>
+      <path d="M 720 520 L 720 640"/>
+      <path d="M 750 540 L 750 620"/>
+    </g>
+  </g>
+  
+  <!-- Subtle play button overlay -->
+  <circle cx="512" cy="760" r="80" fill="white" opacity="0.15"/>
+  <path d="M 492 740 L 492 780 L 532 760 Z" fill="white" opacity="0.9"/>
 </svg>

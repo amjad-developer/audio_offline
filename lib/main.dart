@@ -1,5 +1,3 @@
-import 'package:audio_pro/screens/notifications/notifications_screen.dart';
-import 'package:audio_pro/services/notification_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +6,7 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/app_colors.dart';
 import 'services/audio_player_service.dart';
+import 'services/notification_service.dart';
 import 'screens/main_screen.dart';
 
 Future<void> main() async {
@@ -171,11 +170,10 @@ class _MyAppState extends State<MyApp> {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => AudioPlayerService()),
-        // Add this provider
         ChangeNotifierProvider(create: (_) => NotificationService()),
       ],
       child: MaterialApp(
-        title: 'Audio Pro',
+        title: 'Audio Player',
         theme: AppTheme.lightTheme,
         darkTheme: AppTheme.darkTheme,
         themeMode: ThemeMode.system,

@@ -1,5 +1,12 @@
 import 'dart:io';
-import 'package:audio_pro/screens/notifications/notifications_screen.dart';
+import 'package:audio_player/screens/home_screen/widgets/desktop_sidebar.dart';
+import 'package:audio_player/screens/home_screen/widgets/home_app_bar.dart';
+import 'package:audio_player/screens/home_screen/widgets/home_empty_library_card.dart';
+import 'package:audio_player/screens/home_screen/widgets/home_library_banner.dart';
+import 'package:audio_player/screens/home_screen/widgets/home_quick_access_grid.dart';
+import 'package:audio_player/screens/home_screen/widgets/home_search_bar.dart';
+import 'package:audio_player/screens/home_screen/widgets/home_section_header.dart';
+import 'package:audio_player/screens/home_screen/widgets/now_playing_bar.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -10,11 +17,8 @@ import '../core/theme/app_colors.dart';
 import '../core/utils/responsive_helper.dart';
 import '../models/song_model.dart';
 import '../services/audio_player_service.dart';
-import '../services/notification_service.dart';
 import 'audio_player_screen.dart';
 import '../widgets/song_list_tile.dart';
-import '../widgets/featured_song_card.dart';
-import '../widgets/quick_access_card.dart';
 import '../widgets/category_chip.dart';
 import '../widgets/edit_song_dialog.dart';
 
@@ -35,7 +39,6 @@ class _HomeScreenState extends State<HomeScreen>
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   String _selectedCategory = 'All';
-  bool _isSearching = false;
   final Set<String> _downloadingSongIds = {};
   final ImagePicker _imagePicker = ImagePicker();
   bool _isImportingVideo = false;
@@ -55,17 +58,6 @@ class _HomeScreenState extends State<HomeScreen>
     'Electronic',
     'Jazz',
     'Classical',
-  ];
-
-  final List<Map<String, dynamic>> _quickAccessItems = [
-    {'title': 'Favorites', 'icon': Icons.favorite, 'color': AppColors.error},
-    {
-      'title': 'Playlists',
-      'icon': Icons.playlist_play,
-      'color': AppColors.success,
-    },
-    {'title': 'Downloads', 'icon': Icons.download, 'color': AppColors.info},
-    {'title': 'Settings', 'icon': Icons.settings, 'color': AppColors.warning},
   ];
 
   @override
@@ -633,12 +625,8 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     final audioService = context.watch<AudioPlayerService>();
-    final isMobile = ResponsiveHelper.isMobile(context);
     final isDesktop = ResponsiveHelper.isDesktop(context);
-    final isTablet = ResponsiveHelper.isTablet(context);
-    final screenPadding = ResponsiveHelper.getScreenPadding(context);
 
     allSongs = [...uploadedSongs];
     if (filteredSongs.isEmpty && _searchQuery.isNotEmpty) {
@@ -650,7 +638,19 @@ class _HomeScreenState extends State<HomeScreen>
       body: Row(
         children: [
           // Desktop Sidebar
-          if (isDesktop) _buildDesktopSidebar(context),
+          if (isDesktop)
+            DesktopSidebar(
+              onUploadVideo: _uploadVideoFromGallery,
+              onFavoritesTap: () {
+                setState(() {
+                  _selectedCategory = 'Favorites';
+                  _filterSongs();
+                });
+              },
+              onPlaylistsTap: _navigateToPlaylists,
+              onDownloadsTap: _navigateToDownloads,
+              onSettingsTap: _navigateToSettings,
+            ),
 
           // Main Content
           Expanded(
@@ -658,230 +658,23 @@ class _HomeScreenState extends State<HomeScreen>
               physics: const BouncingScrollPhysics(),
               slivers: [
                 // App Bar
-                SliverAppBar(
-                  pinned: true,
-                  toolbarHeight: 80,
-                  backgroundColor: theme.scaffoldBackgroundColor,
-                  surfaceTintColor: Colors.transparent,
-                  titleSpacing: 20,
-                  title: Row(
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              theme.colorScheme.primary,
-                              theme.colorScheme.secondary,
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: const Icon(
-                          Icons.music_note_rounded,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Your music, anywhere',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          Text(
-                            'Audio Library',
-                            style: theme.textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  actions: [
-                    Consumer<NotificationService>(
-                      builder: (context, notifications, _) => IconButton(
-                        tooltip: 'Notifications',
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => NotificationsScreen(),
-                          ),
-                        ),
-                        icon: Badge(
-                          isLabelVisible: notifications.unreadCount > 0,
-                          label: Text('${notifications.unreadCount}'),
-                          child: const Icon(Icons.notifications_none_rounded),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                  ],
-                ),
+                HomeAppBar(),
 
                 // Search Bar
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: isDesktop ? 32 : 20,
-                      vertical: 8,
-                    ),
-                    child: Container(
-                      height: 50,
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).cardColor,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: Theme.of(context).brightness == Brightness.dark
-                              ? Colors.grey.shade800
-                              : Colors.grey.shade200,
-                          width: 1,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          const SizedBox(width: 12),
-                          Icon(
-                            Icons.search,
-                            size: isDesktop ? 22 : 20,
-                            color:
-                                Theme.of(context).brightness == Brightness.dark
-                                ? Colors.grey.shade400
-                                : Colors.grey.shade600,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: _searchController,
-                              onChanged: (value) => _filterSongs(),
-                              decoration: InputDecoration(
-                                hintText: 'Search songs or artists',
-                                hintStyle: TextStyle(
-                                  fontSize: isDesktop ? 15 : 14,
-                                  color:
-                                      Theme.of(context).brightness ==
-                                          Brightness.dark
-                                      ? Colors.grey.shade500
-                                      : Colors.grey.shade400,
-                                ),
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                disabledBorder: InputBorder.none,
-                                filled: false,
-                                isDense: true,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                              style: TextStyle(
-                                fontSize: isDesktop ? 15 : 14,
-                                color:
-                                    Theme.of(context).brightness ==
-                                        Brightness.dark
-                                    ? Colors.white
-                                    : Colors.grey.shade800,
-                              ),
-                            ),
-                          ),
-                          if (_searchController.text.isNotEmpty)
-                            IconButton(
-                              icon: Icon(
-                                Icons.close,
-                                size: isDesktop ? 20 : 18,
-                              ),
-                              onPressed: () {
-                                _searchController.clear();
-                                _filterSongs();
-                              },
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
-                            ),
-                          const SizedBox(width: 8),
-                        ],
-                      ),
-                    ),
-                  ),
+                HomeSearchBar(
+                  controller: _searchController,
+                  onChanged: _filterSongs,
+                  onClear: () {
+                    _searchController.clear();
+                    _filterSongs();
+                  },
                 ),
 
-                SliverToBoxAdapter(
-                  child: Container(
-                    margin: EdgeInsets.fromLTRB(
-                      isDesktop ? 32 : 20,
-                      8,
-                      isDesktop ? 32 : 20,
-                      20,
-                    ),
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(22),
-                      gradient: LinearGradient(
-                        colors: [
-                          theme.colorScheme.primary.withValues(alpha: 0.18),
-                          theme.colorScheme.secondary.withValues(alpha: 0.08),
-                        ],
-                      ),
-                      border: Border.all(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.2),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Make it your library',
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Add videos or audio. Listen wherever you go.',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 8,
-                          children: [
-                            FilledButton.icon(
-                              onPressed: _isImportingAudio
-                                  ? null
-                                  : _uploadVideoFromGallery,
-                              icon: const Icon(
-                                Icons.video_library_outlined,
-                                size: 18,
-                              ),
-                              label: const Text('Add video'),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: theme.colorScheme.primary,
-                                foregroundColor: Colors.white,
-                              ),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: _isImportingAudio
-                                  ? null
-                                  : _uploadAudio,
-                              icon: const Icon(
-                                Icons.audio_file_outlined,
-                                size: 18,
-                              ),
-                              label: Text(
-                                _isImportingAudio
-                                    ? 'Importing…'
-                                    : 'Import audio',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
+                // Library Banner
+                HomeLibraryBanner(
+                  isImportingAudio: _isImportingAudio,
+                  onUploadVideo: _uploadVideoFromGallery,
+                  onUploadAudio: _uploadAudio,
                 ),
 
                 // Categories
@@ -917,144 +710,52 @@ class _HomeScreenState extends State<HomeScreen>
                 ),
 
                 // Quick Access Grid
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: isDesktop ? 32 : 20,
-                      vertical: 12,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Your collection',
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            fontSize: ResponsiveHelper.getFontSize(
-                              context,
-                              mobile: 20,
-                              desktop: 22,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        GridView.builder(
-                          shrinkWrap: true,
-                          padding: EdgeInsets.zero,
-                          primary: false,
-                          physics: const NeverScrollableScrollPhysics(),
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount:
-                                    ResponsiveHelper.getCrossAxisCount(context),
-                                mainAxisExtent: 78,
-                                crossAxisSpacing:
-                                    ResponsiveHelper.getGridSpacing(context),
-                                mainAxisSpacing:
-                                    ResponsiveHelper.getGridSpacing(context),
-                              ),
-                          itemCount: _quickAccessItems.length,
-                          itemBuilder: (context, index) {
-                            final item = _quickAccessItems[index];
-                            return QuickAccessCard(
-                              title: item['title'],
-                              icon: item['icon'],
-                              color: item['color'],
-                              count: item['title'] == 'Favorites'
-                                  ? favoriteSongs.length
-                                  : item['title'] == 'Downloads'
-                                  ? uploadedSongs
-                                        .where((song) => song.isDownloaded)
-                                        .length
-                                  : null,
-                              onTap: () {
-                                if (item['title'] == 'Favorites') {
-                                  setState(() {
-                                    _selectedCategory = 'Favorites';
-                                    _filterSongs();
-                                  });
-                                } else if (item['title'] == 'Settings') {
-                                  _navigateToSettings();
-                                } else if (item['title'] == 'Playlists') {
-                                  _navigateToPlaylists();
-                                } else if (item['title'] == 'Downloads') {
-                                  _navigateToDownloads();
-                                }
-                              },
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
+                HomeQuickAccessGrid(
+                  favoritesCount: favoriteSongs.length,
+                  downloadsCount: uploadedSongs
+                      .where((song) => song.isDownloaded)
+                      .length,
+                  onFavoritesTap: () {
+                    setState(() {
+                      _selectedCategory = 'Favorites';
+                      _filterSongs();
+                    });
+                  },
+                  onPlaylistsTap: _navigateToPlaylists,
+                  onDownloadsTap: _navigateToDownloads,
+                  onSettingsTap: _navigateToSettings,
                 ),
-                SliverToBoxAdapter(
-                  child: FadeTransition(
-                    opacity: _fadeAnimation,
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: isDesktop ? 32 : 20,
-                        vertical: 16,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            _searchQuery.isNotEmpty
-                                ? 'Search Results'
-                                : _selectedCategory == 'All'
-                                ? 'Your songs'
-                                : _selectedCategory,
-                            style: theme.textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              fontSize: ResponsiveHelper.getFontSize(
-                                context,
-                                mobile: 20,
-                                desktop: 22,
-                              ),
-                            ),
-                          ),
-                          if (_searchQuery.isNotEmpty)
-                            Text(
-                              '${filteredSongs.length} found',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: AppColors.lightPrimary,
-                                fontSize: ResponsiveHelper.getFontSize(
-                                  context,
-                                  mobile: 14,
-                                  desktop: 15,
-                                ),
-                              ),
-                            ),
-                          if (_searchQuery.isEmpty)
-                            IconButton(
-                              tooltip: 'Import audio from Files',
-                              onPressed: _isImportingAudio
-                                  ? null
-                                  : _uploadAudio,
-                              icon: _isImportingAudio
-                                  ? const SizedBox(
-                                      width: 22,
-                                      height: 22,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.library_add_outlined),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
+
+                // Section Header
+                HomeSectionHeader(
+                  title: _searchQuery.isNotEmpty
+                      ? 'Search Results'
+                      : _selectedCategory == 'All'
+                      ? 'Your songs'
+                      : _selectedCategory,
+                  isSearching: _searchQuery.isNotEmpty,
+                  resultCount: filteredSongs.length,
+                  isImportingAudio: _isImportingAudio,
+                  onImportTap: _uploadAudio,
                 ),
+
                 if (filteredSongs.isEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.symmetric(
                         horizontal: isDesktop ? 32 : 20,
                       ),
-                      child: _buildEmptyLibraryCard(context),
+                      child: HomeEmptyLibraryCard(
+                        isSearching: _searchQuery.isNotEmpty,
+                        onChooseVideo: _uploadVideoFromGallery,
+                        onClearSearch: () {
+                          _searchController.clear();
+                          setState(() {
+                            _searchQuery = '';
+                            _filterSongs();
+                          });
+                        },
+                      ),
                     ),
                   ),
                 // Song List
@@ -1105,338 +806,8 @@ class _HomeScreenState extends State<HomeScreen>
         ],
       ),
       bottomNavigationBar: !isDesktop && audioService.currentSong != null
-          ? _NowPlayingBar(song: audioService.currentSong!)
+          ? NowPlayingBar(song: audioService.currentSong!)
           : null,
-    );
-  }
-
-  Widget _buildEmptyLibraryCard(BuildContext context) {
-    final theme = Theme.of(context);
-    final noSearchMatches = _searchQuery.isNotEmpty;
-    final title = noSearchMatches ? 'No songs found' : 'Your library is empty';
-    final message = noSearchMatches
-        ? 'Try another title or artist name.'
-        : 'Choose a video from your gallery and add its audio here.';
-
-    return Container(
-      margin: const EdgeInsets.only(top: 8, bottom: 32),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            theme.colorScheme.primary.withOpacity(0.16),
-            theme.cardColor,
-          ],
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: theme.colorScheme.primary.withOpacity(0.18)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 54,
-            height: 54,
-            decoration: BoxDecoration(
-              color: theme.colorScheme.primary.withOpacity(0.16),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Icon(
-              noSearchMatches ? Icons.search_off : Icons.video_library_outlined,
-              color: theme.colorScheme.primary,
-              size: 27,
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(message, style: theme.textTheme.bodySmall),
-                if (!noSearchMatches) ...[
-                  const SizedBox(height: 12),
-                  TextButton.icon(
-                    onPressed: _uploadVideoFromGallery,
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Choose video'),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      minimumSize: const Size(0, 38),
-                      backgroundColor: theme.colorScheme.primary.withOpacity(
-                        0.12,
-                      ),
-                    ),
-                  ),
-                ] else ...[
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: _searchController.clear,
-                    child: const Text('Clear search'),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDesktopSidebar(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final audioService = Provider.of<AudioPlayerService>(context);
-
-    return Container(
-      width: 260,
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        border: Border(
-          right: BorderSide(
-            color: isDark ? Colors.grey.shade800 : Colors.grey.shade200,
-            width: 1,
-          ),
-        ),
-      ),
-      child: Column(
-        children: [
-          // Logo and App Name
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 30),
-            child: Column(
-              children: [
-                Container(
-                  width: 70,
-                  height: 70,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [
-                        AppColors.lightPrimary,
-                        AppColors.lightSecondary,
-                      ],
-                    ),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: const Icon(
-                    Icons.music_note,
-                    color: Colors.white,
-                    size: 35,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Music Player',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Desktop Version',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: isDark ? Colors.grey.shade500 : Colors.grey.shade600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Upload Button
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-            child: ElevatedButton.icon(
-              onPressed: _uploadVideoFromGallery,
-              icon: const Icon(Icons.video_library_outlined),
-              label: const Text('Add Video'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.lightPrimary,
-                foregroundColor: Colors.white,
-                minimumSize: const Size(double.infinity, 48),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ),
-
-          const Divider(height: 20),
-
-          // Navigation Menu
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              children: [
-                _buildNavItem(Icons.home_rounded, 'Home', true, () {}),
-                _buildNavItem(
-                  Icons.library_music_rounded,
-                  'Library',
-                  false,
-                  () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Library coming soon')),
-                    );
-                  },
-                ),
-                _buildNavItem(Icons.favorite_rounded, 'Favorites', false, () {
-                  setState(() {
-                    _selectedCategory = 'Favorites';
-                    _filterSongs();
-                  });
-                }),
-                _buildNavItem(
-                  Icons.playlist_play_rounded,
-                  'Playlists',
-                  false,
-                  _navigateToPlaylists,
-                ),
-                _buildNavItem(
-                  Icons.download_rounded,
-                  'Downloads',
-                  false,
-                  _navigateToDownloads,
-                ),
-                _buildNavItem(
-                  Icons.settings_rounded,
-                  'Settings',
-                  false,
-                  _navigateToSettings,
-                ),
-              ],
-            ),
-          ),
-
-          // Now Playing in Sidebar
-          if (audioService.currentSong != null)
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                border: Border(
-                  top: BorderSide(
-                    color: isDark ? Colors.grey.shade800 : Colors.grey.shade200,
-                  ),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 45,
-                    height: 45,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [
-                          AppColors.lightPrimary,
-                          AppColors.lightSecondary,
-                        ],
-                      ),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(
-                      Icons.music_note,
-                      color: Colors.white,
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          audioService.currentSong!.title,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          audioService.currentSong!.artist,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isDark
-                                ? Colors.grey.shade400
-                                : Colors.grey.shade600,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: Icon(
-                      audioService.isPlaying ? Icons.pause : Icons.play_arrow,
-                      size: 28,
-                      color: AppColors.lightPrimary,
-                    ),
-                    onPressed: () => audioService.playPause(),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildNavItem(
-    IconData icon,
-    String label,
-    bool isSelected,
-    VoidCallback onTap,
-  ) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 2),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? AppColors.lightPrimary.withOpacity(0.1)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  icon,
-                  size: 22,
-                  color: isSelected
-                      ? AppColors.lightPrimary
-                      : (isDark ? Colors.grey.shade400 : Colors.grey.shade600),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: isSelected
-                        ? AppColors.lightPrimary
-                        : (isDark
-                              ? Colors.grey.shade300
-                              : Colors.grey.shade700),
-                    fontWeight: isSelected
-                        ? FontWeight.w600
-                        : FontWeight.normal,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -1445,122 +816,5 @@ class _HomeScreenState extends State<HomeScreen>
     _searchController.dispose();
     _animationController.dispose();
     super.dispose();
-  }
-}
-
-class _NowPlayingBar extends StatelessWidget {
-  final SongModel song;
-
-  const _NowPlayingBar({required this.song});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final audioService = context.watch<AudioPlayerService>();
-
-    return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const AudioPlayerScreen()),
-        );
-      },
-      child: Container(
-        height: 70,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [AppColors.lightPrimary, AppColors.lightSecondary],
-          ),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-          boxShadow: [
-            BoxShadow(
-              color: theme.primaryColor.withOpacity(0.3),
-              blurRadius: 12,
-              offset: const Offset(0, -4),
-            ),
-          ],
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              Container(
-                width: 50,
-                height: 50,
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.2),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(Icons.music_note, color: Colors.white),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      song.title,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      song.artist,
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 13,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.2),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: Icon(
-                        audioService.isPlaying ? Icons.pause : Icons.play_arrow,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                      onPressed: () => audioService.playPause(),
-                    ),
-                    IconButton(
-                      icon: const Icon(
-                        Icons.skip_next,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                      onPressed: audioService.playNext,
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: 'Stop and close player',
-                icon: const Icon(
-                  Icons.close_rounded,
-                  color: Colors.white,
-                  size: 22,
-                ),
-                onPressed: audioService.closePlayer,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
