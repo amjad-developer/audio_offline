@@ -8,6 +8,7 @@ import 'core/theme/app_colors.dart';
 import 'services/audio_player_service.dart';
 import 'services/notification_service.dart';
 import 'screens/main_screen.dart';
+import 'screens/setting/settings_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -180,6 +181,9 @@ class _MyAppState extends State<MyApp> {
         home: _permissionsGranted
             ? const MainScreen()
             : PermissionScreen(onRequestPermission: _requestPermissions),
+        routes: {
+          '/settings': (context) => const SettingsScreen(),
+        },
         debugShowCheckedModeBanner: false,
       ),
     );
